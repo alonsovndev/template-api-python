@@ -274,3 +274,80 @@ def test_secret_is_not_read_when_credentials_are_unused(
         {"POSTGRES_CREDENTIALS_SECRET_ARN": SECRET_ARN, **environment},
         read_secret,
     )
+
+
+@pytest.mark.parametrize("content", ["", "null", "app:\n  name: !ENV '${OUTER:${INNER}}'"])
+def test_empty_null_or_nested_profile_is_rejected(tmp_path: Path, content: str) -> None:
+    (tmp_path / "config_local.yml").write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="profile local"):
+        load_settings(ConfigurationPaths(tmp_path, tmp_path / ".env"), {})
+
+
+def test_untagged_and_escaped_placeholders(tmp_path: Path) -> None:
+    (tmp_path / "config_local.yml").write_text(
+        "app:\n  name: '${APP_NAME:example}-$${LITERAL}'\n", encoding="utf-8"
+    )
+    settings = load_settings(ConfigurationPaths(tmp_path, tmp_path / ".env"), {"APP_NAME": "demo"})
+    assert settings.app.name == "demo-${LITERAL}"
+
+
+def test_base_overlay_and_direct_environment_overrides_remain_disabled(tmp_path: Path) -> None:
+    (tmp_path / "config.yml").write_text("app:\n  name: must-not-load\n", encoding="utf-8")
+    (tmp_path / "config_local.yml").write_text("{}", encoding="utf-8")
+    settings = load_settings(
+        ConfigurationPaths(tmp_path, tmp_path / ".env"), {"APP__APP__NAME": "ignored"}
+    )
+    assert settings.app.name == "template-api-python"
+
+
+def test_explicit_environment_and_dotenv_values_remain_literal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APP_NAME", "ambient")
+    monkeypatch.setenv("EXPAND_ME", "ambient-secret")
+    (tmp_path / ".env").write_text("APP_NAME=${EXPAND_ME}\n", encoding="utf-8")
+    assert load_settings(paths_for(tmp_path), {}).app.name == "${EXPAND_ME}"
+    assert load_settings(paths_for(tmp_path), {"APP_NAME": "explicit"}).app.name == "explicit"
+
+
+def test_prod_dotenv_credentials_cannot_trigger_secret_lookup(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(
+        f"APP_ENV=prod\nPOSTGRES_CREDENTIALS_SECRET_ARN={SECRET_ARN}\n"
+        "POSTGRES_CREDENTIALS_JSON=not-json\n",
+        encoding="utf-8",
+    )
+
+    def forbidden_reader(secret_arn: str) -> str:
+        raise AssertionError("Production must never read a dotenv secret ARN")
+
+    settings = load_settings(
+        paths_for(tmp_path),
+        {
+            "POSTGRES_HOST": "db.example.test",
+            "POSTGRES_USER": "app",
+            "POSTGRES_DB": "app",
+            "POSTGRES_PASSWORD": "<injected-password>",
+        },
+        forbidden_reader,
+    )
+    assert settings.environment == "prod"
+    assert settings.persistence.postgres.password.get_secret_value() == "<injected-password>"
+
+
+def test_library_diagnostic_does_not_expose_placeholder_text(tmp_path: Path) -> None:
+    secret = "sensitive-placeholder-text"
+    (tmp_path / "config_local.yml").write_text(
+        "app:\n  name: '${" + secret + "}'", encoding="utf-8"
+    )
+    with pytest.raises(ConfigurationError, match="Missing required environment variable") as error:
+        load_settings(ConfigurationPaths(tmp_path, tmp_path / ".env"), {})
+    assert secret not in str(error.value)
+
+
+def test_explicit_production_profile_skips_unreadable_dotenv(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_bytes(b"APP_NAME=\xff")
+    settings = load_settings(
+        paths_for(tmp_path), {"APP_ENV": " PrOd ", "PERSISTENCE_DRIVER": "memory"}
+    )
+    assert settings.environment == "prod"
+    assert settings.app.name == "template-api-python"

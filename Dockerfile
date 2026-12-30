@@ -12,7 +12,12 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN groupadd --system appuser && useradd --system --gid appuser --uid 999 appuser
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir --no-index --find-links=/wheels template-api-python && rm -rf /wheels
+# Install every wheel resolved in the builder. --no-deps prevents pip from trying to
+# re-download the hash-pinned ProfileConf direct URL from the application metadata.
+RUN --network=none pip install --no-cache-dir --no-index --no-deps /wheels/*.whl \
+    && pip check \
+    && python -c "from app.config import load_settings; assert load_settings(environ={}).environment == 'local'" \
+    && rm -rf /wheels
 COPY alembic.ini ./
 COPY alembic ./alembic
 USER appuser
@@ -26,8 +31,9 @@ CMD ["uvicorn", "app.main:create_app", "--factory", "--no-access-log", "--host",
 # server above and waits for the readiness path before accepting traffic.
 FROM runtime AS lambda
 USER root
-RUN --mount=type=bind,from=aws-wheels,source=/wheels-aws,target=/wheels-aws \
-    pip install --no-cache-dir --no-index --find-links=/wheels-aws "template-api-python[aws]"
+RUN --network=none --mount=type=bind,from=aws-wheels,source=/wheels-aws,target=/wheels-aws \
+    pip install --no-cache-dir --no-index --no-deps /wheels-aws/*.whl \
+    && pip check && python -c "import boto3"
 USER appuser
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
 ENV AWS_LWA_PORT=8080 AWS_LWA_READINESS_CHECK_PATH=/health/ready

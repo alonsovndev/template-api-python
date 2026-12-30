@@ -12,7 +12,7 @@ OUTWARD_IMPORTS = {
     "infrastructure": {"presentation"},
     "presentation": {"domain"},
 }
-FRAMEWORKS = {"fastapi", "pydantic", "sqlalchemy", "asyncpg", "yaml", "dotenv"}
+FRAMEWORKS = {"fastapi", "pydantic", "sqlalchemy", "asyncpg", "yaml", "dotenv", "profileconf"}
 
 
 def imported_modules(source: str, module: str) -> list[str]:
@@ -74,6 +74,7 @@ def test_production_does_not_import_test_support() -> None:
         ("app.features.item.domain.item", "from fastapi import Depends"),
         ("app.features.item.application.use_case", "from ..infrastructure import repository"),
         ("app.features.item.application.use_case", "from app.config import Settings"),
+        ("app.features.item.domain.item", "from profileconf import load"),
         ("app.features.item.presentation.router", "from ..domain.item import Item"),
         ("app.features.item.infrastructure.repository", "from ..presentation import schemas"),
     ],

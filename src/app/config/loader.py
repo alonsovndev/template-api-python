@@ -1,19 +1,17 @@
 import os
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, get_args
+from typing import get_args
 
-import yaml
 from dotenv import dotenv_values
+from profileconf import LoadOptions, MissingVariableError, ProfileconfError, load
 from pydantic import ValidationError
 
 from app.config.models import Environment, Settings
 from app.config.secrets import read_secret_string
 
 _PROFILES_WITH_CREDENTIALS = {"dev", "container", "prod"}
-_ENVIRONMENT_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
 
 
 class ConfigurationError(ValueError):
@@ -24,29 +22,6 @@ class ConfigurationError(ValueError):
 class ConfigurationPaths:
     config_directory: Path = field(default_factory=lambda: Path(__file__).resolve().parent)
     environment_file: Path = field(default_factory=lambda: Path.cwd() / ".env")
-
-
-def _parse_yaml(content: str, environment: Mapping[str, str]) -> Any:
-    class EnvironmentLoader(yaml.SafeLoader):
-        pass
-
-    def resolve_environment(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> str:
-        scalar = loader.construct_scalar(node)
-
-        def substitute(match: re.Match[str]) -> str:
-            variable_name, default = match.groups()
-            if variable_name in environment:
-                return environment[variable_name]
-            if default is not None:
-                return default
-            raise ConfigurationError(f"Missing environment variable: {variable_name}")
-
-        if "${" in _ENVIRONMENT_VARIABLE.sub("", scalar):
-            raise ConfigurationError("Malformed environment interpolation")
-        return _ENVIRONMENT_VARIABLE.sub(substitute, scalar)
-
-    EnvironmentLoader.add_constructor("!ENV", resolve_environment)
-    return yaml.load(content, Loader=EnvironmentLoader)
 
 
 def load_settings(
@@ -91,16 +66,33 @@ def load_settings(
                 f"Could not read the database credentials secret ({type(error).__name__})"
             ) from None
 
+    # ProfileConf resolves YAML only. Profile selection, dotenv policy, secret acquisition
+    # and the immutable application-specific Pydantic model stay owned by the app.
     try:
-        content = (paths.config_directory / f"config_{profile}.yml").read_text(encoding="utf-8")
-        values = _parse_yaml(content, environment)
-    except (OSError, UnicodeError, yaml.YAMLError):
+        config = load(
+            LoadOptions(
+                config_dir=paths.config_directory,
+                profile=profile,
+                base_filename=None,
+                load_dotenv=False,
+                export_env=False,
+                strict=True,
+                allow_empty_yaml=False,
+            ),
+            environ=environment,
+        )
+        values = config.as_dict()
+    except MissingVariableError:
+        raise ConfigurationError(
+            f"Missing required environment variable in profile {profile}"
+        ) from None
+    except (ProfileconfError, OSError, UnicodeError, RecursionError):
+        # Library diagnostics can contain configuration paths or placeholder identifiers.
+        # Do not expose them in application startup errors.
         raise ConfigurationError(
             f"Could not read valid configuration for profile {profile}"
         ) from None
 
-    if not isinstance(values, dict):
-        raise ConfigurationError("Configuration must contain a YAML mapping")
     if "environment" in values:
         raise ConfigurationError("Select the environment with APP_ENV, not a YAML field")
     try:
