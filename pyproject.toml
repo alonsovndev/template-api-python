@@ -24,6 +24,7 @@ aws = ["boto3>=1.35,<2"]
 dev = [
     "pytest>=8,<9",
     "pytest-asyncio>=0.25,<1",
+    "pytest-cov>=6,<8",
     "httpx>=0.28,<1",
     "ruff>=0.15,<1",
     "mypy>=1.15,<3",
@@ -62,3 +63,9 @@ known-third-party = ["alembic"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests", "scripts", "alembic/env.py"]
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+fail_under = 80

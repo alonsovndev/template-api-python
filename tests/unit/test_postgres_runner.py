@@ -35,3 +35,35 @@ def test_runner_does_not_clean_up_a_rejected_remote_project(
     monkeypatch.setattr(subprocess, "run", run)
     assert main() == 1
     run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("args", "pytest_args"),
+    [
+        (["-q"], ["-m", "postgres", "-q"]),
+        (["--all", "--cov"], ["--cov"]),
+    ],
+)
+def test_runner_selects_suite_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], pytest_args: list[str]
+) -> None:
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    run = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 0, stdout="127.0.0.1:54321\n"),
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 0),
+        ]
+    )
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(args) == 0
+    pytest_call = run.call_args_list[2]
+    assert pytest_call.args[0][1:] == ["-m", "pytest", *pytest_args]
+    environment = pytest_call.kwargs["env"]
+    assert environment["APP_ENV"] == "test"
+    assert environment["TEMPLATE_TEST_POSTGRES_PORT"] == "54321"
+    assert environment["TEMPLATE_TEST_PROJECT"].startswith("template-api-test-")
+    assert environment["TEMPLATE_TEST_PASSWORD"]
+    assert "down" in run.call_args_list[3].args[0]

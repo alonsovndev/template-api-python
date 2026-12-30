@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    uses: alonsovndev/github-workflows/.github/workflows/python-ci.yml@9c28fef4b5f5535f1967820f1107d3f8ea4c7626 # tested, pinned workflow
+    with:
+      python-version: "3.12"
+      install-command: make install
+      coverage-xml-path: coverage.xml
+      # make ci starts its own disposable PostgreSQL container; do not configure postgres-image.
+
+  docker:
+    uses: alonsovndev/github-workflows/.github/workflows/docker-build.yml@9c28fef4b5f5535f1967820f1107d3f8ea4c7626
+    with:
+      image-name: template-api-python
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    uses: alonsovndev/github-workflows/.github/workflows/pr-title.yml@9c28fef4b5f5535f1967820f1107d3f8ea4c7626

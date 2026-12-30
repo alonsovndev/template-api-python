@@ -4,7 +4,7 @@ import os
 import secrets
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 
@@ -23,7 +23,13 @@ def require_local_docker(environment: Mapping[str, str]) -> None:
         raise RuntimeError("PostgreSQL tests require a local Docker socket, not a remote daemon")
 
 
-def main() -> int:
+def main(args: Sequence[str] = ()) -> int:
+    # The default remains PostgreSQL-only; CI explicitly selects the full suite.
+    pytest_args = list(args)
+    if pytest_args and pytest_args[0] == "--all":
+        pytest_args.pop(0)
+    else:
+        pytest_args[:0] = ["-m", "postgres"]
     project_root = Path(__file__).resolve().parents[1]
     project_name = "template-api-test-" + secrets.token_hex(6)
     environment = {
@@ -66,7 +72,7 @@ def main() -> int:
             raise RuntimeError("Test database must be published on a loopback-only port")
         environment["TEMPLATE_TEST_POSTGRES_PORT"] = port
         result = subprocess.run(
-            [sys.executable, "-m", "pytest", "-m", "postgres", *sys.argv[1:]],
+            [sys.executable, "-m", "pytest", *pytest_args],
             env=environment,
             cwd=project_root,
             check=False,
@@ -92,4 +98,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

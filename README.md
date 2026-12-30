@@ -6,16 +6,16 @@ The public API contains health endpoints only. A test-only Item example demonstr
 
 ## Local startup
 
-Use the shared Python environment when available:
+Prerequisites: Python 3.12, GNU Make (macOS, Linux or WSL2), and Docker with Compose v2 for PostgreSQL tests and containers.
 
 ```sh
-source /Users/alonso/Documents/Workspace/pipenvdev/dev/bin/activate
-python -m pip install -e '.[dev]'
-cp .env.example .env
-uvicorn app.main:create_app --factory --reload --port 8080
+make install
+# Optional: copy configuration defaults without overwriting an existing .env
+test -f .env || cp .env.example .env
+make dev
 ```
 
-The default local profile uses memory and needs no database. If the shared environment is incompatible, activate an existing project virtual environment; do not install into system Python.
+The default local profile uses memory and needs no database. `make install` creates a project-local `.venv`; set `PYTHON` to your Python 3.12 executable if it is not on PATH. Never install into system Python. On native Windows without Make, use `py -3.12 -m venv .venv`, then `.venv\Scripts\python.exe -m pip install -e ".[dev]"` and `.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --reload --port 8080`. WSL2 is recommended for the full Make workflow.
 
 | Endpoint | Success | Failure |
 |---|---|---|
@@ -146,20 +146,31 @@ The snippet illustrates the test-only example. No generic repository, unit-of-wo
 Run fast checks without a database:
 
 ```sh
-python -m pytest -m "not postgres"
-ruff check .
-ruff format --check .
-mypy
-python -m build
+make test
+make lint
+make typecheck
+make build
 ```
 
 Run real PostgreSQL repository and migration tests:
 
 ```sh
-python scripts/test_postgres.py
+make test-postgres
 ```
 
-The runner requires a local Docker socket and rejects remote Docker hosts/contexts before starting containers. It creates a uniquely named Compose project, generates an ephemeral password, discovers a loopback-only port, runs the PostgreSQL-marked tests, and removes its containers afterward. The test database uses temporary storage, never the application volume. Test connection settings are derived only from the runner, never from application configuration or an arbitrary DSN. Tests reject non-test environments and database identities.
+Run the full local and hosted CI quality gate (requires local Docker with Compose v2):
+
+```sh
+make ci
+```
+
+This checks Ruff lint/format, strict mypy, the full pytest suite (including disposable PostgreSQL), an overall application line-coverage gate of 80%, and the package build. Coverage is reported to the terminal and `coverage.xml`. `make test` is a faster database-free check and does not enforce the full-suite coverage threshold. Use `make format` to apply formatting and `make docker` to build the default image.
+
+GitHub Actions runs the same `make ci` command for pull requests targeting `main` and pushes to `main`, plus a separate Docker build and Conventional Commits PR-title check. Reusable workflows are pinned to a tested commit from [github-workflows](https://github.com/alonsovndev/github-workflows). No cloud credentials, deployment, or separate PostgreSQL service are required; hosted branch protection should require the successful jobs.
+
+For AI-assisted development see [AGENTS.md](AGENTS.md) and the optional [Code Agent Harness](https://github.com/alonsovndev/code-agent-harness). Engineering standards are documented in the [Engineering Handbook](https://github.com/alonsovndev/engineering-handbook).
+
+The runner defaults to PostgreSQL-marked tests; `--all` selects the full suite for CI. The runner requires a local Docker socket and rejects remote Docker hosts/contexts before starting containers. It creates a uniquely named Compose project, generates an ephemeral password, discovers a loopback-only port, runs the PostgreSQL-marked tests, and removes its containers afterward. The test database uses temporary storage, never the application volume. Test connection settings are derived only from the runner, never from application configuration or an arbitrary DSN. Tests reject non-test environments and database identities.
 
 PostgreSQL tests cover repository parity, commit/rollback, readiness, and migration upgrade/downgrade/re-upgrade/schema drift. An unfiltered `pytest` requires the PostgreSQL runner environment; use the commands above for the two suites.
 
