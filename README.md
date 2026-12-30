@@ -58,7 +58,9 @@ The provided Make and Docker startup commands disable Uvicorn's default raw acce
 
 ## Configuration
 
-The module in `src/app/config` follows the OpenProjectsHub configuration workflow, with typed, immutable settings instead of a global singleton.
+The module in `src/app/config` uses [ProfileConf v0.4.1](https://github.com/alonsovndev/profile-config/releases/tag/v0.4.1) for strict YAML parsing and interpolation, while the application owns typed, immutable Pydantic settings, profile selection, dotenv policy and AWS credential acquisition. The public `load_settings()`, `Settings`, `ConfigurationPaths` and `ConfigurationError` APIs are unchanged. No global configuration singleton is used.
+
+ProfileConf is currently a GitHub pre-release, not a PyPI package. The dependency is pinned to its exact released wheel and SHA-256 in `pyproject.toml`. Initial development installation and Docker builder stages require access to GitHub Releases; the final container installation uses the resolved wheelhouse with networking disabled. Do not replace the direct reference with an unverified bare PyPI package. Before publishing this downstream application as a PyPI package, revisit the direct URL dependency.
 
 | `APP_ENV` | Default backend | PostgreSQL host default |
 |---|---|---|
@@ -72,7 +74,7 @@ The module in `src/app/config` follows the OpenProjectsHub configuration workflo
 
 An optional `.env` is read from the working directory. Process environment variables take precedence. Production ignores `.env` values, including when `.env` selects the production profile. Loading configuration never changes `os.environ`.
 
-Tagged YAML scalars support `!ENV ${VARIABLE}` and `!ENV ${VARIABLE:default}`, including interpolation within a string. Missing required variables, malformed YAML, unknown profiles, and invalid fields fail startup with messages that omit configuration values. Arbitrary nested environment overrides are not supported; expose each override explicitly in YAML.
+Tagged YAML scalars continue to support `!ENV ${VARIABLE}` and `!ENV ${VARIABLE:default}`, including interpolation within a string. ProfileConf also resolves untagged placeholders in YAML strings; use `$${VARIABLE}` to retain a literal placeholder. Injected values are never reinterpreted. Empty/null YAML documents, missing required variables, malformed or nested placeholders, unknown profiles, and invalid fields fail startup with messages that omit configuration values. For compatibility, base YAML merging, mounted secret files and direct nested environment overrides are disabled; expose each override explicitly in the selected profile YAML.
 
 Set `PERSISTENCE_DRIVER=postgresql` to use PostgreSQL. Supply `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`. The password has no usable default. Production also requires explicit host, user, and database values. For memory mode, database credentials are not required. Set `APP_NAME` and `LOG_LEVEL` to override application metadata and logging.
 

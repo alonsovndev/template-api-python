@@ -15,6 +15,8 @@ dependencies = [
     "SQLAlchemy[asyncio]>=2.0,<3",
     "asyncpg>=0.30,<1",
     "alembic>=1.15,<2",
+    "profileconf @ https://github.com/alonsovndev/profile-config/releases/download/v0.4.1/profileconf-0.4.1-py3-none-any.whl#sha256=0a66b9a361a715c8695e80739d6702545d2ea3d38e0ee78a87756f37fd6405bf",
+    # Preserve the tested major version of ProfileConf's YAML backend.
     "PyYAML>=6,<7",
     "python-dotenv>=1,<2",
 ]
@@ -28,7 +30,6 @@ dev = [
     "httpx>=0.28,<1",
     "ruff>=0.15,<1",
     "mypy>=1.15,<3",
-    "types-PyYAML>=6,<7",
     "asyncpg-stubs>=0.30,<0.31",
     "build>=1,<2",
 ]
