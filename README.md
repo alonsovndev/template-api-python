@@ -15,7 +15,7 @@ test -f .env || cp .env.example .env
 make dev
 ```
 
-The default local profile uses memory and needs no database. `make install` creates a project-local `.venv`; set `PYTHON` to your Python 3.12 executable if it is not on PATH. Never install into system Python. On native Windows without Make, use `py -3.12 -m venv .venv`, then `.venv\Scripts\python.exe -m pip install -e ".[dev]"` and `.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --reload --port 8080`. WSL2 is recommended for the full Make workflow.
+The default local profile uses memory and needs no database. `make install` creates a project-local `.venv`; set `PYTHON` to your Python 3.12 executable if it is not on PATH. Never install into system Python. On native Windows without Make, use `py -3.12 -m venv .venv`, then `.venv\Scripts\python.exe -m pip install -e ".[dev]"` and `.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --no-access-log --reload --port 8080`. WSL2 is recommended for the full Make workflow.
 
 | Endpoint | Success | Failure |
 |---|---|---|
@@ -23,6 +23,38 @@ The default local profile uses memory and needs no database. `make install` crea
 | `GET /health/ready` | 200, `{"status":"ready"}` | 503, `{"status":"not_ready"}` |
 
 PostgreSQL readiness runs `SELECT 1` with a two-second timeout. Liveness remains available during database outages. Swagger, ReDoc, and OpenAPI are enabled only in the local and container profiles.
+
+## API errors and request correlation
+
+Application-generated HTTP errors use [RFC 9457 Problem Details](https://github.com/alonsovndev/engineering-handbook/blob/main/docs/adr/adr-009-problem-details-for-error-responses.md) with the media type `application/problem+json` and the handbook's `requestId` extension. For example, a missing route returns:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "requestId": "3f2b8c1e-6d1a-4a53-9f55-0c1d2e3f4a5b"
+}
+```
+
+| Error | HTTP status | Problem type |
+|---|---|---|
+| Malformed JSON | 400 | `https://alonsovndev.com/problems/malformed-json` |
+| Invalid request fields | 422 | `https://alonsovndev.com/problems/validation-failed` |
+| Generic HTTP errors | Original status | `about:blank` |
+| Unexpected exception before response starts | 500 | `about:blank` |
+
+Validation problems also include `errors` entries with `location`, `path` (wire field names and array indexes), `code`, and a safe `message`. Unknown/unpublished fields, dynamic mapping keys and union branches that cannot be safely resolved to the declared schema use the nearest known path (or an empty path). Rejected values, arbitrary field names, raw validation messages and exception details are never included. Protocol headers such as `Allow`, `WWW-Authenticate` and `Retry-After` are preserved. The type identifiers are documented here; when building a new service, choose its own controlled problem-type namespace before publishing the API. Clients should branch on type and status, not title or message.
+
+Every HTTP response carries an `X-Request-ID` header. A single canonical UUID supplied by a caller is accepted (normalized to lowercase); missing, malformed or duplicate values are replaced by a generated UUID. It is a correlation identifier, not an authentication credential. The same value appears in problem bodies and application logs. The existing liveness and readiness bodies, including readiness 503, remain unchanged. Proxy-generated errors are outside the application's contract. Once a streaming response has started, its status cannot be replaced; the server remains responsible for reporting the interruption.
+
+Cross-feature HTTP handling lives in `app.shared.presentation`. OpenAPI documents the problem schemas and default framework error responses; when introducing a feature-specific error type, register its mapping at the presentation boundary and document its status and type. Do not raise HTTP exceptions within domain or application logic. The former FastAPI default `detail` error shape is intentionally replaced.
+
+## Logging
+
+Application logs are readable key/value text in local/test profiles and JSON in dev/container/prod. They include timestamp, service, version, environment, level, event and request ID when available. The HTTP boundary emits a request-completion event with method, status and duration, without the raw URL, query, headers or body. Unexpected failures before a response starts emit one error event with exception type and stack frame locations (no raw exception message, source lines or local variables). Use the `app` logger namespace for feature events and follow the handbook's event naming and redaction guidance.
+
+The provided Make and Docker startup commands disable Uvicorn's default raw access log to avoid duplicate request logs and query-string leakage. Use `--no-access-log` for custom Uvicorn startup commands too; proxy, server-level and third-party logging are configured independently. Logging configuration is process-wide for the application namespace, not per application instance. No Sentry or other external exporter is required.
 
 ## Configuration
 
@@ -52,7 +84,7 @@ Optional settings for managed databases and browsers (defaults keep the previous
 | `POSTGRES_POOL_MODE` | `queue` (default), `null` | `null` disables SQLAlchemy pooling and asyncpg prepared-statement reuse. Use it behind a transaction-mode pooler (Supabase pooler, PgBouncer) and on AWS Lambda. |
 | `POSTGRES_CREDENTIALS_JSON` | `{"username":"...","password":"..."}` | Sets the user and password from one JSON value, the format of an RDS-managed secret. ECS injects it from Secrets Manager. Overrides `POSTGRES_USER` and `POSTGRES_PASSWORD`; available in the `dev`, `container`, and `prod` profiles. |
 | `POSTGRES_CREDENTIALS_SECRET_ARN` | Secrets Manager secret ARN | Reads the credentials JSON above from AWS at startup, so no password is stored in the environment. Needs the `aws` extra (`pip install '.[aws]'`) and `secretsmanager:GetSecretValue` on the secret. Ignored when `POSTGRES_CREDENTIALS_JSON` is set. Failures stop startup and report only the error type. The secret is read once at startup, so after a rotation restart the service. Ignored outside the `dev`, `container`, and `prod` profiles or with `PERSISTENCE_DRIVER=memory`. |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated origins | Empty disables CORS. Origins must look like `https://host[:port]` with no path or trailing slash; `*` is rejected. Only the `Authorization` and `Content-Type` headers are allowed and credentials are not. |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated origins | Empty disables CORS. Origins must look like `https://host[:port]` with no path or trailing slash; `*` is rejected. The `Authorization`, `Content-Type` and `X-Request-ID` headers are allowed; the response `X-Request-ID` is exposed to allowed origins. Credentials are not allowed. |
 
 Never commit `.env` or print settings with unredacted secrets. `.env.example` contains variable names and no usable credentials.
 

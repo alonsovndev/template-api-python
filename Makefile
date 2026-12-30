@@ -27,7 +27,7 @@ install: $(VENV_PYTHON)
 	"$(VENV_PYTHON)" -m pip install -e '.[dev]'
 
 dev:
-	"$(VENV_PYTHON)" -m uvicorn app.main:create_app --factory --reload --port $(PORT)
+	"$(VENV_PYTHON)" -m uvicorn app.main:create_app --factory --no-access-log --reload --port $(PORT)
 
 test:
 	"$(VENV_PYTHON)" -m pytest -m "not postgres"

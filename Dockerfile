@@ -19,7 +19,7 @@ USER appuser
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
     CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health/ready', timeout=2)"
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "app.main:create_app", "--factory", "--no-access-log", "--host", "0.0.0.0", "--port", "8080"]
 
 # AWS Lambda image: build with --target lambda. Adds boto3 (the `aws` extra) so the app can read its
 # database credentials from Secrets Manager. The Lambda Web Adapter forwards invocations to the
